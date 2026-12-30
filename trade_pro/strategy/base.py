@@ -750,13 +750,16 @@ class Base:
             return next_row["open"]
         return row["close"]
 
+    def _apply_cost(self, price: float, *, buying: bool, include_slippage: bool = True) -> float:
+        """Adjust price for trading costs: buying pushes price up, selling pushes it down."""
+        cost = self.commission + (self.slippage if include_slippage else 0)
+        return price * (1 + cost) if buying else price * (1 - cost)
+
     def _calculate_entry_price(self, execution_price: float) -> float:
-        """Apply slippage and commission to execution price"""
-        return execution_price * (1 + self.slippage + self.commission)
+        return self._apply_cost(execution_price, buying=self.trade_side == TradeSide.LONG)
 
     def _calculate_exit_price(self, execution_price: float) -> float:
-        """Apply slippage and commission to exit price"""
-        return execution_price * (1 - self.slippage - self.commission)
+        return self._apply_cost(execution_price, buying=self.trade_side == TradeSide.SHORT)
 
     def _create_and_store_trade(
         self, entry_time: pd.Timestamp, entry_price: float, units: float, position_size: float
@@ -899,7 +902,7 @@ class Base:
             # so the first losing trade is counted as a drawdown
             running_peak = equity.cummax().clip(lower=self.initial_balance)
             self.max_drawdown = (running_peak - equity).max()
-            self.max_balance_seen = equity.max()
+            self.max_balance_seen = max(self.initial_balance, equity.max())
         else:
             self.max_drawdown = 0
             self.max_balance_seen = self.initial_balance
@@ -1067,8 +1070,10 @@ class Base:
         exit_time = row.name
 
         if forced_exit_price is not None:
-            # SL/TP execution: limit order at exact price (only commission, no slippage)
-            exit_price = forced_exit_price * (1 - self.commission)
+            # SL/TP hit: exact limit price, commission only (no slippage)
+            exit_price = self._apply_cost(
+                forced_exit_price, buying=self.trade_side == TradeSide.SHORT, include_slippage=False
+            )
         else:
             # Market exit: use close/open price with slippage and commission
             execution_price = self._get_execution_price(row, next_row)
