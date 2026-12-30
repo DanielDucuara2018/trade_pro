@@ -1,7 +1,7 @@
 import pandas as pd
 import pandas_ta as ta
 
-from trade_pro.strategy.base import Base
+from trade_pro.strategy.base import Base, TradeSide
 
 
 class EmaAtrReversalStrategy(Base):
@@ -73,8 +73,9 @@ class EmaAtrReversalStrategy(Base):
         if condition:
             atr = next_candle[f"ATR_{self.atr_period}"]
             entry_price = next_candle["open"]
-            self.stop_loss = entry_price - self.atr_multiplier * atr
-            self.take_profit = entry_price + self.atr_multiplier * atr
+            sign = 1 if self.trade_side == TradeSide.LONG else -1
+            self.stop_loss = entry_price - sign * self.atr_multiplier * atr
+            self.take_profit = entry_price + sign * self.atr_multiplier * atr
 
         return condition
 

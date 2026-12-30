@@ -1,6 +1,6 @@
 import pandas as pd
 
-from trade_pro.strategy.base import Base
+from trade_pro.strategy.base import Base, TradeSide
 
 
 class ATRStrategyBase(Base):
@@ -74,7 +74,8 @@ class ATRStrategyBase(Base):
 
         execution_price = self._get_execution_price(row, next_row)
         entry_price_estimate = self._calculate_entry_price(execution_price)
-        return entry_price_estimate - (atr_value * self.atr_stop_multiplier)
+        sign = 1 if self.trade_side == TradeSide.LONG else -1
+        return entry_price_estimate - sign * atr_value * self.atr_stop_multiplier
 
     def _validate_entry_risk_reward(
         self,
@@ -130,8 +131,8 @@ class ATRStrategyBase(Base):
 
         trade = self._current_single_trade
 
-        # Set stop loss and take profit
-        trade.stop_loss = entry_price - (atr_value * self.atr_stop_multiplier)
+        sign = 1 if self.trade_side == TradeSide.LONG else -1
+        trade.stop_loss = entry_price - sign * atr_value * self.atr_stop_multiplier
         trade.take_profit = self._calculate_take_profit(entry_price, trade.stop_loss, row)
         trade.metadata = self._get_trade_metadata(row, atr_value, entry_price)
 
@@ -149,8 +150,9 @@ class ATRStrategyBase(Base):
         Returns:
             Take profit price
         """
-        stop_distance = entry_price - stop_loss_price
-        return entry_price + (stop_distance * self.risk_reward_ratio)
+        sign = 1 if self.trade_side == TradeSide.LONG else -1
+        stop_distance = abs(entry_price - stop_loss_price)
+        return entry_price + sign * stop_distance * self.risk_reward_ratio
 
     def _get_trade_metadata(self, row: pd.Series, atr_value: float, entry_price: float) -> dict:
         """

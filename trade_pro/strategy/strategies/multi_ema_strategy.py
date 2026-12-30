@@ -3,7 +3,7 @@ from typing import Dict
 import pandas as pd
 import pandas_ta as ta
 
-from trade_pro.strategy.base import Base, Trade
+from trade_pro.strategy.base import Base, Trade, TradeSide
 
 
 class MultiEmaStrategy(Base):
@@ -133,8 +133,9 @@ class MultiEmaStrategy(Base):
             # For single position mode, set stop loss and take profit
             atr = current[f"ATR_{self.atr_period}"]
             entry_price = current["close"]
-            self.stop_loss = entry_price - self.atr_multiplier_sl * atr
-            self.take_profit = entry_price + self.atr_multiplier_tp * atr
+            sign = 1 if self.trade_side == TradeSide.LONG else -1
+            self.stop_loss = entry_price - sign * self.atr_multiplier_sl * atr
+            self.take_profit = entry_price + sign * self.atr_multiplier_tp * atr
 
         return True
 
@@ -207,7 +208,8 @@ class MultiEmaStrategy(Base):
         atr = row[f"ATR_{self.atr_period}"]
         execution_price = self._get_execution_price(row, next_row)
         entry_price_estimate = self._calculate_entry_price(execution_price)
-        return entry_price_estimate - self.atr_multiplier_sl * atr
+        sign = 1 if self.trade_side == TradeSide.LONG else -1
+        return entry_price_estimate - sign * self.atr_multiplier_sl * atr
 
     def _execute_multiple_entry(
         self, row: pd.Series, next_row: pd.Series | None = None, stop_loss: float = 0
@@ -224,7 +226,8 @@ class MultiEmaStrategy(Base):
             return trade
 
         atr = row[f"ATR_{self.atr_period}"]
-        trade.take_profit = trade.entry_price + self.atr_multiplier_tp * atr
+        sign = 1 if self.trade_side == TradeSide.LONG else -1
+        trade.take_profit = trade.entry_price + sign * self.atr_multiplier_tp * atr
 
         # Store strategy-specific metadata
         trade.metadata.update(
