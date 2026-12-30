@@ -1,0 +1,70 @@
+name: Pre-commit auto-update
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+
+permissions: write-all
+
+jobs:
+  auto-update:
+    name: Run auto pre-commit update
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get the project
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.3
+
+      - name: Install pre-commit
+        run: pip install pre-commit
+
+      - name: Run pre-commit autoupdate
+        run: pre-commit autoupdate
+
+      - name: Check for modified files
+        id: git-check
+        run: >
+          echo "modified=$(if git diff-index --quiet HEAD --; then echo "false";
+          else echo "true"; fi)" >> $GITHUB_OUTPUT
+
+      - name: Get commit hash if any changes.
+        if: steps.git-check.outputs.modified == 'true'
+        id: git-hash
+        run: echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
+      - name: Commit if any changes.
+        if: steps.git-check.outputs.modified == 'true'
+        run: |
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'actions@github.com'
+          git checkout -b 'pre-commit-autoupdate-${{ steps.git-hash.outputs.sha_short }}'
+          git commit -am "⬆️ Auto-update pre-commit hooks"
+          git push --force origin 'pre-commit-autoupdate-${{ steps.git-hash.outputs.sha_short }}'
+
+      - name: Get default branch from GitHub API
+        if: steps.git-check.outputs.modified == 'true'
+        id: get_default_branch
+        run: |
+          repo="${{ github.repository }}"
+          default_branch=$(curl -s -H "Authorization: Bearer ${{ secrets.COMPASS_GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/${repo} | jq -r '.default_branch')
+          echo "Default branch is: $default_branch"
+          echo "default_branch=$default_branch" >> "$GITHUB_OUTPUT"
+
+      - name: Create PR if any changes.
+        if: steps.git-check.outputs.modified == 'true'
+        uses: vsoch/pull-request-action@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.COMPASS_GITHUB_TOKEN }}
+          PULL_REQUEST_FROM_BRANCH: "pre-commit-autoupdate-${{ steps.git-hash.outputs.sha_short }}"
+          PULL_REQUEST_BRANCH: ${{ steps.get_default_branch.outputs.default_branch }}
+          PULL_REQUEST_TITLE: "⬆️ Auto-update pre-commit hooks"
+          PULL_REQUEST_BODY: "Update pre-commit version on pre-commit-config file"
+          PULL_REQUEST_ASSIGNEES: "prodcompass"
+          PULL_REQUEST_REVIEWERS: "daniel-ducuara paulpellissiercompass"

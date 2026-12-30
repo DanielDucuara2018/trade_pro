@@ -50,7 +50,7 @@ def update_data(df: pd.DataFrame, df_new: pd.DataFrame) -> pd.DataFrame:
 
 
 def wait_for_next_candle(*, timeframe: str = "1h") -> None:
-    now = datetime.datetime.now()
+    now = datetime.datetime.now(datetime.timezone.utc)
 
     # Parse timeframe like "1m", "5m", "1h", "4h", "1d"
     match = re.fullmatch(r"(\d+)([mhd])", timeframe)
@@ -138,12 +138,17 @@ def fetch_data(
 
     ohlcv = []
     limit = 1000
+    tf_match = re.fullmatch(r"(\d+)([mhd])", timeframe)
+    if not tf_match:
+        raise ValueError(f"Unsupported timeframe format: {timeframe}")
+    tf_amount = int(tf_match.group(1))
+    tf_unit = tf_match.group(2)
     exchange = ccxt.binance()
     while start_date < end_date:
         ohlcv += exchange.fetch_ohlcv(
             symbol, since=start_date.value // 10**6, limit=limit, timeframe=timeframe
         )
-        start_date += pd.Timedelta(1000, timeframe[-1])
+        start_date += pd.Timedelta(limit * tf_amount, tf_unit)
 
     if not ohlcv:
         logger.info("No new candles to fetch for %s %s", symbol, timeframe)

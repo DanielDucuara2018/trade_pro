@@ -151,6 +151,27 @@ python trade_pro/main.py optimization --mode walk-forward \
 }
 ```
 
+## 📊 Strategy Performance (2026-12-30)
+
+Latest backtest results across 34 configs — full history per symbol,
+engine bug fixes applied. Ranked by composite score:
+`min(1, trades/30) × min(PF, 10) × win_rate_wtd ÷ (1 + DD%/100)`.
+
+### 🏆 Top tier (score ≥ 1.0)
+
+| Config | Strategy | Trades | PF | Win% | DD% | Return% | Score |
+|--------|----------|-------:|---:|-----:|----:|--------:|------:|
+| volume_mas_strategy_btcusdt_2 | VolumeMASStrategy | 20 | 3.15 | 75.9% | 13.3% | 81% | 1.407 |
+| volume_mas_strategy_btcusdt | VolumeMASStrategy | 123 | 2.00 | 66.7% | 13.9% | 589% | 1.172 |
+| volume_mas_strategy_solusdt | VolumeMASStrategy | 106 | 1.86 | 65.0% | 14.0% | 2,906% | 1.060 |
+| mas_strategy_btcusdt_2 | MASStrategy | 130 | 1.88 | 65.2% | 18.2% | 485% | 1.036 |
+| macd_slope_strategy_btcusdt | MACDSlopeStrategy | 89 | 1.89 | 65.4% | 20.4% | 2,139% | 1.026 |
+| macd_slope_strategy | MACDSlopeStrategy | 109 | 1.75 | 63.6% | 9.5% | 97% | 1.016 |
+
+**6 top-tier · 11 solid · 5 marginal · 4 losing · 8 insufficient sample**
+
+📖 **[Full ranking with all 34 configs →](./trade_pro/strategy/strategies/README.md)**
+
 ## 📚 Documentation
 
 - **[Configuration Guide](./docs/config_guide.md)** - Complete reference for all 30+ configuration parameters
@@ -181,34 +202,51 @@ docker compose run --rm trade_pro fetch --ticker BTCUSDT --timeframe 1d --start-
 
 ## Configuration
 
-Strategies are configured using YAML files in the `configs/` directory. Example configuration:
+Strategies are configured using JSON files in `trade_pro/strategy/config/`. Example:
 
-```yaml
-strategy:
-  name: "MAS"
-  symbol: "BTCUSDT"
-  timeframe: "1d"
-  initial_balance: 1000
-
-optimization:
-  score_method: "geometric_mean" # Available: basic, risk_adjusted, sharpe, sortino, etc.
-  n_trials: 1000
-  variables:
-    fast_window:
-      low: 5
-      high: 50
-    slow_window:
-      low: 20
-      high: 200
+```json
+{
+  "strategy": {
+    "symbol": "BTCUSDT",
+    "initial_balance": 1000,
+    "timeframes": ["1d"],
+    "start_backtest_index": 50,
+    "fast_window": 10,
+    "slow_window": 50,
+    "trade_side": "long"
+  },
+  "optimization": {
+    "score_method": "geometric_mean",
+    "n_trials": 1000,
+    "variables": {
+      "fast_window": { "low": 5,  "high": 50  },
+      "slow_window": { "low": 20, "high": 200 }
+    }
+  }
+}
 ```
 
 ## Available Strategies
 
-- **MAS (Moving Average Strategy)**: Classic moving average crossover
-- **RSI Strategy**: Relative Strength Index based trading
-- Custom strategies can be implemented by extending the Base strategy class
+| Strategy | Description |
+|----------|-------------|
+| `MASStrategy` | Dual moving-average crossover with optional daily trend filter |
+| `VolumeMASStrategy` | MA crossover gated by volume confirmation |
+| `MACDSlopeStrategy` | MACD histogram slope momentum |
+| `MACDStrategy` | Classic MACD signal-line crossover |
+| `EMAStrategy` | Fast/slow EMA crossover |
+| `MultiEmaStrategy` | Multi-timeframe EMA alignment |
+| `EmaAtrReversalStrategy` | EMA trend with ATR-based reversal entries |
+| `RSIStrategy` | RSI overbought/oversold with ATR stops |
+| `StochasticStrategy` | Stochastic oscillator crossover |
+| `BollingerBandsStrategy` | Bollinger Band mean-reversion |
+| `MACrossoverStrategy` | Simple SMA crossover |
+| `VWAPStrategy` | VWAP fade with standard-deviation bands (short-side) |
+| `PiCycleStrategy` | Bitcoin Pi Cycle top/bottom indicator |
 
-See [Strategies Documentation](trade_pro/strategy/strategies/README.md) for detailed explanations of each strategy's implementation and parameters.
+Custom strategies can be added by extending the `Base` class — see the [Configuration Guide](./docs/config_guide.md).
+
+📖 **[Strategies Documentation →](trade_pro/strategy/strategies/README.md)**
 
 ## Strategy Optimization
 

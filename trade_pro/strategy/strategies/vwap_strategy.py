@@ -1,6 +1,6 @@
 import pandas as pd
 
-from trade_pro.strategy.base import Base
+from trade_pro.strategy.base import Base, TradeSide
 
 
 class VWAPStrategy(Base):
@@ -35,9 +35,14 @@ class VWAPStrategy(Base):
         std_window: int,
         band_upper_multiplier: float,
         band_lower_multiplier: float,
+        trade_side: TradeSide = TradeSide.SHORT,
     ):
         super().__init__(
-            symbol, initial_balance, timeframes, start_backtest_index=start_backtest_index
+            symbol,
+            initial_balance,
+            timeframes,
+            start_backtest_index=start_backtest_index,
+            trade_side=trade_side,
         )
         self.std_window = std_window
         self.band_upper_multiplier = band_upper_multiplier

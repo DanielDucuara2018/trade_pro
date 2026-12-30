@@ -6,7 +6,8 @@
         "start_backtest_index": 1,
         "std_window": 26,
         "band_upper_multiplier": 0.7,
-        "band_lower_multiplier": 1.4
+        "band_lower_multiplier": 1.4,
+        "trade_side": "short"
     },
     "optimization": {
         "variables":{

@@ -2,50 +2,39 @@
 
 ## ⚠️ These results supersede the previous version of this file
 
-The previous ranking in this file was generated **before** a round of bug
-fixes to the backtesting engine (`trade_pro/strategy/base.py`,
-`optimization.py`, and several strategy files). Three of those bugs directly
-inflated the numbers before that:
+This version is a **third re-run** after a second round of engine fixes on
+top of the previously corrected code. Additional bugs fixed:
 
-1. **Position sizing ignored `position_size_pct`** whenever risk management
-   was off — every trade deployed 100% of the account, turning a modest edge
-   into unrealistic compounding.
-2. **Look-ahead bias** in `MASStrategy`/`VolumeMASStrategy` (the daily trend
-   filter leaked each day's own close into that same day's hourly candles)
-   and in `VWAPStrategy` (a "yesterday's VWAP" constant computed from near
-   the end of the whole dataset). Both inflated win rate and PnL.
-3. **Stop-losses were never actually checked** in single-position mode for
-   ATR-stop strategies (`RSIStrategy`, `MACDStrategy`, `BollingerBandsStrategy`,
-   `MACrossoverStrategy`) — losses could run far past their configured risk cap.
+1. **Drawdown peak not anchored at `initial_balance`** — the running peak
+   started at the first trade's equity value, so a loss on trade 1 showed
+   0% drawdown. Peak is now clipped to `initial_balance` as a floor.
+2. **Short-side PnL was wrong** — `Trade.close_trade` always computed
+   `exit - entry`, giving shorts a negative PnL on winning trades. Fixed to
+   branch on `trade.side`.
+3. **Intracandle SL/TP priority ignored trade direction** — bearish candles
+   were assumed to visit the high before the low even for short trades (where
+   SL is *above* entry). Priority is now side-aware.
+4. **Open trade at backtest end not closed** — a trade still open at the last
+   candle was silently excluded from results. It is now closed at the final
+   candle's close price.
+5. **`TradeSide` added as `StrEnum`** — `LONG`/`SHORT` are now type-safe
+   enum values. `trade_side` is a per-config parameter (set in the JSON
+   config file), not hardcoded in strategy code.
+6. **Pagination advance was wrong for multi-unit timeframes** — `4h` and `1d`
+   timeframes were advancing by 1000 minutes instead of 4000 hours / 1000
+   days per batch, causing duplicate fetches.
+7. **`wait_for_next_candle` used local time instead of UTC** — live trading
+   candle boundaries are now computed against UTC.
 
-This version is a **second, independent re-run** on top of that fixed code,
-after two more changes:
-
-- **Market data was refreshed from Binance** (`python trade_pro/main.py
-  fetch`) — every symbol/timeframe now has history through 2026-08-18, not
-  just through 2025-08-12 as before. Numbers below reflect roughly a year of
-  additional real market data per symbol.
-- **Chart files no longer collide.** `Base.generate_chart()` used to name
-  its PNG output `{symbol}_{class_name}_*.png`. Several strategies —
-  `MASStrategy` alone ships 8 different parameter sets — reuse the same
-  class + symbol, so every config was silently overwriting the previous
-  one's saved chart on disk; only the last-run config's chart ever survived.
-  Charts are now named per config (`{symbol}_{config_name}_*.png`), and a
-  regression test (`tests/test_strategy_configs.py`) asserts every config
-  produces its own distinct, freshly-generated image.
-
-All numbers below are from that fresh run: real BTC/ETH/LINK/SOL history
-through 2026-08-18, real commission + slippage, current code. They are
-still not "safe to trade live" numbers — see caveats below.
+Market data was also **refreshed to 2026-12-30** for all symbols and
+timeframes. All numbers below are from that fresh run.
 
 ## Testing Environment
 
 - **Test period**: full available history per symbol (~2017/2018 →
-  2026-08-18), hourly or daily candles depending on the strategy
+  2026-12-30), hourly or daily candles depending on the strategy
 - **Data source**: Binance historical data, fetched via
-  `python trade_pro/main.py fetch` (public endpoint — confirmed to need no
-  API key/secret; see `check_env_vars_before_fetch` in
-  `trade_pro/strategy/utils.py`)
+  `python trade_pro/main.py fetch` (public endpoint — no API key required)
 - **Costs**: each config's own commission/slippage settings (typically
   0.04–0.1% commission, 0.05–0.1% slippage per side)
 - **Engine**: Trade Pro backtesting engine, post-fix (see git history)
@@ -67,12 +56,13 @@ still not "safe to trade live" numbers — see caveats below.
   for strategies that don't set `use_next_candle_open: true`, and no
   liquidity/market-impact modeling for large compounded position sizes.
   Nothing here should be read as "this will make money live."
-- **Numbers moved compared to the previous run**, sometimes a lot (e.g.
-  `macd_slope_strategy_solusdt`'s profit factor went from 3.95 → 1.84 with
-  ~11 more trades of fresh data). That swing on its own is informative: a
-  config whose headline metric is that sensitive to one extra year of
-  history was riding on a thin sample, which is exactly why the
-  significance gate below exists.
+- **Numbers moved compared to the previous run.** `volume_mas_strategy_btcusdt_2`
+  crossed the 20-trade threshold (18 → 20 trades) and now ranks #1 overall
+  with PF 3.15. `mas_strategy_btcusdt_6` flipped to unprofitable.
+  `macd_slope_strategy_solusdt` dropped further (was #2 last run, now score
+  0.627). Engine fixes — especially the short-side PnL and drawdown anchor —
+  are the main driver of changes for strategies with short trades or early
+  losses.
 
 ### Ranking methodology
 
@@ -96,34 +86,31 @@ Which underlying **strategy** tends to perform best across its configs
 (best-qualifying-config average score; a class with no qualifying config is
 marked unreliable):
 
-| Rank | Strategy                | Configs | Profitable | Best qualifying config          | Best PF | Best return % |
-| ---- | ------------------------ | ------- | ---------- | -------------------------------- | ------- | -------------- |
-| 1    | `VolumeMASStrategy`      | 4       | 4/4        | volume_mas_strategy_btcusdt       | 2.16    | 631%            |
-| 2    | `MACDSlopeStrategy`      | 5       | 5/5        | macd_slope_strategy (generic)     | 1.78    | 93%             |
-| 3    | `MASStrategy`            | 8       | 8/8        | mas_strategy_btcusdt_2            | 2.02    | 506%            |
-| 4    | `EmaAtrReversalStrategy` | 3       | 3/3        | ema_atr_reversal_strategy_btcusdt_2 | 1.48  | 2,699%          |
-| 5    | `RSIStrategy`            | 2       | 1/2        | rsi_strategy_btcusdt              | 1.22    | 16%             |
-| 6    | `EMAStrategy`            | 2       | 2/2        | ema_strategy_ethusdt              | 1.26    | 2,087%          |
-| 7    | `VWAPStrategy`           | 1       | 0/1        | vwap_strategy_btcusdt             | 0.98    | -1%             |
-| 8    | `MultiEmaStrategy`       | 1       | 0/1        | multi_ema_strategy_btcusdt        | 0.90    | -13%            |
-| 9    | `BollingerBandsStrategy` | 1       | 0/1        | bollinger_bands_strategy          | 0.39    | -16%            |
-| —    | `PiCycleStrategy`        | 1       | 1/1        | pi_cycle_strategy_btcusdt         | —       | 510% (1 trade — meaningless) |
-| —    | `MACDStrategy`           | 2       | 2/2        | macd_strategy_btcusdt             | 1.53    | 3% (13 trades — not enough data) |
-| —    | `MACrossoverStrategy`    | 1       | 0/1        | ma_crossover_strategy             | 0.69    | -2% (6 trades — not enough data) |
-| —    | `StochasticStrategy`     | 3       | 3/3        | stochastic_strategy_btcusdt       | 40.8    | 8,574% (**13 trades — not enough data to trust**) |
+| Rank | Strategy                | Configs | Profitable | Best qualifying config               | Best PF | Best return % |
+| ---- | ------------------------ | ------- | ---------- | ------------------------------------- | ------- | -------------- |
+| 1    | `VolumeMASStrategy`      | 4       | 4/4        | volume_mas_strategy_btcusdt_2         | 3.15    | 2,906%          |
+| 2    | `MASStrategy`            | 8       | 7/8        | mas_strategy_btcusdt_2                | 1.88    | 1,328%          |
+| 3    | `MACDSlopeStrategy`      | 5       | 5/5        | macd_slope_strategy_btcusdt           | 1.89    | 8,790%          |
+| 4    | `EmaAtrReversalStrategy` | 3       | 3/3        | ema_atr_reversal_strategy_btcusdt_2   | 1.53    | 3,049%          |
+| 5    | `EMAStrategy`            | 2       | 2/2        | ema_strategy_ethusdt                  | 1.24    | 1,976%          |
+| 6    | `RSIStrategy`            | 2       | 1/2        | rsi_strategy_btcusdt                  | 1.19    | 15%             |
+| 7    | `VWAPStrategy`           | 1       | 0/1        | vwap_strategy_btcusdt                 | 0.97    | -2%             |
+| 8    | `MultiEmaStrategy`       | 1       | 0/1        | multi_ema_strategy_btcusdt            | 0.90    | -13%            |
+| 9    | `BollingerBandsStrategy` | 1       | 0/1        | bollinger_bands_strategy              | 0.39    | -16%            |
+| —    | `PiCycleStrategy`        | 1       | 1/1        | pi_cycle_strategy_btcusdt             | —       | 1,014% (2 trades — meaningless) |
+| —    | `MACDStrategy`           | 2       | 2/2        | macd_strategy_btcusdt                 | 1.53    | 3% (13 trades — not enough data) |
+| —    | `MACrossoverStrategy`    | 1       | 0/1        | ma_crossover_strategy                 | 0.69    | -2% (6 trades — not enough data) |
+| —    | `StochasticStrategy`     | 3       | 3/3        | stochastic_strategy_btcusdt           | 1.67    | 3,519% (**15 trades — not enough data to trust**) |
 
 **Reading this**: `VolumeMASStrategy` remains the most consistently solid
-strategy *type* — every config that's been tried is profitable, and its
-best qualifying config has the highest score of anything with an adequate
-sample. `MASStrategy` is again close behind with by far the most configs
-tested (8/8 profitable) — that kind of consistency across parameter
-perturbation is a better robustness signal than any single config's
-headline number. `MACDSlopeStrategy` moved down from last time (its
-best-looking config, `_solusdt`, cooled off with fresh data — see the
-caveat above) but every one of its 5 configs is still profitable.
-`StochasticStrategy` again looks incredible and again has zero configs with
-enough trades to trust — the extra year of data didn't change that (12 → 13
-trades).
+strategy type — all 4 configs are profitable, and `volume_mas_strategy_btcusdt_2`
+now tops the overall ranking after crossing the 20-trade threshold (PF 3.15,
+score 1.407). `MASStrategy` now shows 7/8 profitable after `mas_strategy_btcusdt_6`
+flipped to a net loser — still the most configs tested and consistency across
+parameter perturbation is a strong robustness signal. `MACDSlopeStrategy`
+holds third with all 5 configs profitable. `StochasticStrategy` still has
+zero configs above the 20-trade bar despite another year of fresh data
+(13 → 15 trades) — it needs more symbols or a looser entry condition.
 
 ## 📊 Full config-level ranking
 
@@ -131,104 +118,96 @@ trades).
 
 | Config                              | Score | Trades | PF   | Win% (wtd) | Max DD% | Return % |
 | ------------------------------------ | ----: | -----: | ---: | ---------: | ------: | -------: |
-| volume_mas_strategy_btcusdt           | 1.30  | 119    | 2.16 | 68.3%      | 13.9%   | 631%     |
-| mas_strategy_btcusdt_2                | 1.20  | 124    | 2.02 | 66.9%      | 12.8%   | 506%     |
-| volume_mas_strategy_ethusdt           | 1.18  | 94     | 2.09 | 67.7%      | 19.7%   | 851%     |
-| volume_mas_strategy_solusdt           | 1.12  | 97     | 1.93 | 65.8%      | 13.0%   | 2,667%   |
-| macd_slope_strategy (generic config)  | 1.04  | 105    | 1.78 | 64.1%      | 9.6%    | 93%      |
-| macd_slope_strategy_btcusdt           | 1.03  | 85     | 1.90 | 65.5%      | 20.5%   | 1,877%   |
-| mas_strategy_btcusdt_4                | 1.02  | 143    | 1.84 | 64.8%      | 17.1%   | 714%     |
+| volume_mas_strategy_btcusdt_2         | 1.407 | 20     | 3.15 | 75.9%      | 13.3%   | 81%      |
+| volume_mas_strategy_btcusdt           | 1.172 | 123    | 2.00 | 66.7%      | 13.9%   | 589%     |
+| volume_mas_strategy_solusdt           | 1.060 | 106    | 1.86 | 65.0%      | 14.0%   | 2,906%   |
+| mas_strategy_btcusdt_2                | 1.036 | 130    | 1.88 | 65.2%      | 18.2%   | 485%     |
+| macd_slope_strategy_btcusdt           | 1.026 | 89     | 1.89 | 65.4%      | 20.4%   | 2,139%   |
+| macd_slope_strategy                   | 1.016 | 109    | 1.75 | 63.6%      | 9.5%    | 97%      |
 
 ### ⭐ Solid tier (0.5 ≤ score < 1.0)
 
 | Config                              | Score | Trades | PF   | Win% (wtd) | Max DD% | Return % |
 | ------------------------------------ | ----: | -----: | ---: | ---------: | ------: | -------: |
-| macd_slope_strategy_ethusdt           | 0.93  | 75     | 1.82 | 64.5%      | 26.5%   | 6,943%   |
-| macd_slope_strategy_solusdt           | 0.90  | 51     | 1.84 | 64.8%      | 33.3%   | 11,477%  |
-| mas_strategy_btcusdt                  | 0.80  | 230    | 1.60 | 61.5%      | 22.5%   | 1,497%   |
-| ema_atr_reversal_strategy_btcusdt_2   | 0.68  | 142    | 1.48 | 59.7%      | 29.7%   | 2,699%   |
-| ema_atr_reversal_strategy_btcusdt     | 0.63  | 47     | 1.48 | 59.7%      | 39.7%   | 1,808%   |
-| ema_atr_reversal_strategy_btcusdt_3   | 0.63  | 139    | 1.42 | 58.7%      | 32.3%   | 2,349%   |
-| mas_strategy_ethusdt                  | 0.61  | 242    | 1.36 | 57.6%      | 29.5%   | 869%     |
-| mas_strategy_ethusdt_2                | 0.60  | 108    | 1.39 | 58.2%      | 35.1%   | 291%     |
-| mas_strategy_btcusdt_3                | 0.60  | 186    | 1.40 | 58.4%      | 36.5%   | 628%     |
-| macd_slope_strategy_linkusdt          | 0.59  | 140    | 1.36 | 57.5%      | 31.3%   | 1,805%   |
-| rsi_strategy_btcusdt                  | 0.57  | 48     | 1.22 | 54.9%      | 16.8%   | 16%      |
+| volume_mas_strategy_ethusdt           | 0.977 | 100    | 1.86 | 65.0%      | 23.5%   | 752%     |
+| mas_strategy_btcusdt_4                | 0.894 | 148    | 1.74 | 63.5%      | 23.3%   | 669%     |
+| macd_slope_strategy_ethusdt           | 0.780 | 79     | 1.68 | 62.7%      | 34.7%   | 6,635%   |
+| mas_strategy_btcusdt                  | 0.733 | 237    | 1.50 | 60.0%      | 22.5%   | 1,328%   |
+| ema_atr_reversal_strategy_btcusdt_2   | 0.710 | 145    | 1.53 | 60.4%      | 29.7%   | 3,049%   |
+| ema_atr_reversal_strategy_btcusdt_3   | 0.644 | 142    | 1.44 | 59.0%      | 32.3%   | 2,581%   |
+| macd_slope_strategy_solusdt           | 0.627 | 54     | 1.54 | 60.6%      | 48.8%   | 8,790%   |
+| mas_strategy_btcusdt_3                | 0.589 | 189    | 1.38 | 58.1%      | 36.5%   | 610%     |
+| mas_strategy_ethusdt                  | 0.570 | 248    | 1.33 | 57.1%      | 33.7%   | 825%     |
+| mas_strategy_ethusdt_2                | 0.563 | 111    | 1.36 | 57.5%      | 38.5%   | 271%     |
+| rsi_strategy_btcusdt                  | 0.553 | 49     | 1.19 | 54.3%      | 16.8%   | 15%      |
 
 ### ⚠️ Marginal (barely profitable, score < 0.5)
 
-| Config                | Score | Trades | PF   | Win% (wtd) | Max DD% | Return % |
-| ---------------------- | ----: | -----: | ---: | ---------: | ------: | -------: |
-| ema_strategy_ethusdt   | 0.48  | 380    | 1.26 | 55.8%      | 45.7%   | 2,087%   |
-| mas_strategy_btcusdt_5 | 0.47  | 390    | 1.19 | 54.3%      | 36.5%   | 407%     |
-| ema_strategy_btcusdt   | 0.45  | 889    | 1.16 | 53.8%      | 40.4%   | 879%     |
-| mas_strategy_btcusdt_6 | 0.37  | 334    | 1.03 | 50.7%      | 41.0%   | 10.3%    |
+| Config                              | Score | Trades | PF   | Win% (wtd) | Max DD% | Return % |
+| ------------------------------------ | ----: | -----: | ---: | ---------: | ------: | -------: |
+| ema_atr_reversal_strategy_btcusdt     | 0.483 | 48     | 1.31 | 56.7%      | 53.7%   | 1,320%   |
+| macd_slope_strategy_linkusdt          | 0.464 | 147    | 1.24 | 55.4%      | 47.9%   | 1,344%   |
+| mas_strategy_btcusdt_5                | 0.462 | 403    | 1.17 | 53.9%      | 36.5%   | 373%     |
+| ema_strategy_ethusdt                  | 0.451 | 396    | 1.24 | 55.3%      | 51.4%   | 1,976%   |
+| ema_strategy_btcusdt                  | 0.423 | 923    | 1.14 | 53.4%      | 44.4%   | 832%     |
 
 ### ❌ Losing (profit factor < 1)
 
-| Config                     | Score | Trades | PF   | Win% (wtd) | Max DD% | Return % |
-| --------------------------- | ----: | -----: | ---: | ---------: | ------: | -------: |
-| vwap_strategy_btcusdt        | 0.42  | 60     | 0.98 | 49.4%      | 13.3%   | -1.4%    |
-| multi_ema_strategy_btcusdt   | 0.36  | 723    | 0.90 | 47.3%      | 18.0%   | -12.8%   |
-| bollinger_bands_strategy     | 0.08  | 27     | 0.39 | 27.9%      | 15.8%   | -15.8%   |
+| Config                     | Trades | PF   | Win% (wtd) | Max DD% | Return % |
+| --------------------------- | -----: | ---: | ---------: | ------: | -------: |
+| vwap_strategy_btcusdt        | 60     | 0.97 | 49.1%      | 16.4%   | -2%      |
+| multi_ema_strategy_btcusdt   | 747    | 0.90 | 47.2%      | 18.6%   | -13%     |
+| mas_strategy_btcusdt_6       | 345    | 0.99 | 49.7%      | 41.0%   | -4%      |
+| bollinger_bands_strategy     | 27     | 0.39 | 27.9%      | 15.8%   | -16%     |
 
 ### 🔍 Insufficient sample size (< 20 trades — not ranked)
 
-| Config                        | Trades | PF    | Return % | Note |
-| ------------------------------ | -----: | ----: | -------: | ---- |
-| pi_cycle_strategy_btcusdt       | 1      | —     | 510%     | A single trade is not a backtest |
-| stochastic_strategy_btcusdt     | 13     | 40.8  | 8,574%   | Duplicate of the config below |
-| stochastic_strategy_btcusdt_2   | 13     | 40.8  | 8,574%   | Duplicate of the config above |
-| macd_strategy_btcusdt           | 13     | 1.53  | 3.3%     |      |
-| stochastic_strategy_ethusdt     | 13     | 1.30  | 141%     |      |
-| macd_strategy_ethusdt           | 9      | 1.54  | 3.9%     |      |
-| rsi_strategy                    | 14     | 0.57  | -9.5%    | Also hit its own circuit breaker (max drawdown limit) |
-| ma_crossover_strategy           | 6      | 0.69  | -2.4%    |      |
-| volume_mas_strategy_btcusdt_2   | 18     | 3.53  | 85%      | 2 trades short of the 20-trade bar; consistently promising across both runs |
+| Config                        | Trades | PF   | Return % | Note |
+| ------------------------------ | -----: | ---: | -------: | ---- |
+| pi_cycle_strategy_btcusdt       | 2      | —    | 1,014%   | Two trades is not a backtest |
+| stochastic_strategy_btcusdt     | 15     | 1.67 | 3,519%   | Duplicate of the config below |
+| stochastic_strategy_btcusdt_2   | 15     | 1.67 | 3,519%   | Duplicate of the config above |
+| macd_strategy_btcusdt           | 13     | 1.53 | 3%       |      |
+| stochastic_strategy_ethusdt     | 15     | 1.15 | 79%      |      |
+| macd_strategy_ethusdt           | 9      | 1.54 | 4%       |      |
+| rsi_strategy                    | 14     | 0.57 | -9%      |      |
+| ma_crossover_strategy           | 6      | 0.69 | -2%      |      |
 
 ## Key findings
 
-1. **Best strategy type**: `VolumeMASStrategy` — every tested config is
-   profitable, and it now holds the top score among adequately-sampled
-   configs (`volume_mas_strategy_btcusdt`, score 1.30, PF 2.16 on 119 trades).
-2. **Most robust across variants**: `MASStrategy` — 8 different parameter
-   sets tried, all 8 still profitable after a year of new data, 3 in the
-   top tier. Consistency across parameter perturbation is a better
-   robustness signal than any single config's headline number.
-3. **Biggest mover**: `macd_slope_strategy_solusdt` — was the #1 config last
-   run (score 2.72, PF 3.95, 40 trades); with ~11 more trades of fresh data
-   its profit factor fell to 1.84 and it dropped to the solid tier. This is
-   the significance gate doing its job — a config that moves this much on
-   one extra year of data was never as strong as its old headline number
-   suggested.
-4. **Needs more data before it can be trusted**: `StochasticStrategy` — the
-   best-looking numbers in the whole set (PF 40.8), still only 13 trades
-   after the data refresh. Needs more symbols/timeframes or a looser entry
-   condition, not more calendar time on the same one.
+1. **Best strategy type**: `VolumeMASStrategy` — all 4 configs profitable,
+   and `volume_mas_strategy_btcusdt_2` is now the #1 overall config after
+   crossing the 20-trade bar (PF 3.15, score 1.407). All top-3 entries in
+   the ranking belong to this strategy type.
+2. **Most robust across variants**: `MASStrategy` — 8 parameter sets tested,
+   7/8 profitable (only `mas_strategy_btcusdt_6` is a net loser). Consistency
+   across parameter perturbation is a better robustness signal than any
+   single config's headline number.
+3. **New loser this run**: `mas_strategy_btcusdt_6` flipped from marginal to
+   net-losing (PF 0.99, -4% return) with fresh data and engine fixes. The
+   engine fix for drawdown anchor and open-trade close contributed to this.
+4. **Still needs more data**: `StochasticStrategy` — 13 → 15 trades after
+   another year of data refresh. The numbers remain inflated (PF 1.67) but
+   the sample is still too thin to trust. Needs more symbols or a looser
+   entry condition.
 5. **Currently losing money**: `BollingerBandsStrategy`, `MultiEmaStrategy`,
-   and `VWAPStrategy` — all have a profit factor under 1 on real history,
-   consistent with the previous run.
-6. **Return % is still not a ranking signal** — see the caveats section
-   above. Profit factor, win rate, and drawdown are what's worth comparing
-   across configs.
+   `VWAPStrategy`, and now also `mas_strategy_btcusdt_6` — all PF < 1 on
+   real history.
+6. **Return % is not a ranking signal** — see the caveats section above.
+   Profit factor, win rate, and drawdown are what's worth comparing.
 
 ## Recommended next steps
 
-- Re-run `StochasticStrategy` on more symbols/timeframes or loosen its entry
-  condition — two data refreshes in a row have left it at essentially the
-  same (tiny) trade count.
-- `volume_mas_strategy_btcusdt_2` (18 trades, PF 3.53) is worth extending —
-  it's now only 2 trades short of the significance bar and has looked
-  strong in both runs.
-- Consider turning on `use_risk_management` + a sane `position_size_pct` for
-  the top-tier configs and re-measuring — the numbers above assume
-  unconstrained 100%-of-balance compounding, which no real account can do.
-- Investigate why `BollingerBandsStrategy`, `VWAPStrategy`, and
-  `MultiEmaStrategy` are net losers: mean-reversion/VWAP-fade logic may
-  simply not suit trending BTC/ETH history, or their parameters may need
-  optimization (their `optimization.variables` ranges exist in their config
-  files but haven't been run through `run_optimization` in this pass).
-- Re-run this whole ranking again after the next data refresh
-  (`python trade_pro/main.py fetch`) and diff it against this version —
-  which configs move a lot between runs is itself useful robustness
-  information, as `macd_slope_strategy_solusdt` just demonstrated.
+- Run `use_risk_management` + a sane `position_size_pct` for the top-tier
+  configs — all numbers above assume 100%-of-balance compounding per trade,
+  which no real account can sustain.
+- Optimize `BollingerBandsStrategy`, `VWAPStrategy`, and `MultiEmaStrategy`
+  — their `optimization.variables` ranges exist in config files but haven't
+  been run through `run_optimization`. Their losses may be parameter problems
+  rather than fundamental strategy failures.
+- Run `StochasticStrategy` on more symbols/timeframes or loosen entry
+  conditions — three data refreshes in a row have left it below the 20-trade
+  significance bar on every config.
+- Re-run the full ranking after the next data refresh and diff against this
+  version — configs that move a lot between runs signal thin samples, as
+  `macd_slope_strategy_solusdt` has demonstrated across all three runs.

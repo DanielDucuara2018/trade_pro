@@ -21,6 +21,11 @@ from trade_pro.telegram.runner import TelegramBot
 logger = logging.getLogger(__name__)
 
 
+class TradeSide(StrEnum):
+    LONG = "long"
+    SHORT = "short"
+
+
 @dataclass
 class Trade:
     """Represents a trade position (both active and completed)"""
@@ -32,6 +37,7 @@ class Trade:
     position_size: float
     stop_loss: float = 0.0
     take_profit: float = 0.0
+    side: TradeSide = TradeSide.LONG
     metadata: dict = field(default_factory=dict)  # For strategy-specific data
 
     # Trade completion data (set when trade is closed)
@@ -64,7 +70,10 @@ class Trade:
         """Close the trade and calculate final metrics"""
         self.exit_time = exit_time
         self.exit_price = exit_price
-        self.pnl = (exit_price - self.entry_price) * self.units
+        if self.side == TradeSide.LONG:
+            self.pnl = (exit_price - self.entry_price) * self.units
+        else:
+            self.pnl = (self.entry_price - exit_price) * self.units
         self.return_pct = self.pnl / self.position_size
         self.old_balance = old_balance
         self.new_balance = old_balance + self.pnl
@@ -114,6 +123,7 @@ class Base:
         max_daily_loss_pct: float = 0.05,  # 5% max daily loss
         max_drawdown_pct: float = 0.20,  # 20% max drawdown from peak
         min_risk_reward_ratio: float = 1.5,  # Minimum R:R for trade entry
+        trade_side: TradeSide = TradeSide.LONG,
     ):
         self.symbol = symbol
         self.initial_balance = initial_balance
@@ -148,6 +158,7 @@ class Base:
             position_size_pct=position_size_pct,
         )
 
+        self.trade_side = TradeSide(trade_side)
         self.balance = self.initial_balance
         self.max_drawdown = 0
         self.max_balance_seen = 0
@@ -293,38 +304,34 @@ class Base:
     def _determine_intracandle_priority(
         self, trade: Trade, candle_open: float, candle_close: float
     ) -> tuple[bool, float, str]:
-        """Determine which level (SL or TP) was hit first when both are in candle range
+        """Return the level hit first when both SL and TP are within the candle range.
 
-        Args:
-            trade: Trade with stop_loss and take_profit set
-            candle_open: Candle opening price
-            candle_close: Candle closing price
-
-        Returns:
-            tuple: (True, exit_price, reason) for the level hit first
+        Bullish candles are assumed to visit the low before the high (down-first path);
+        bearish candles visit the high before the low (up-first path). Direction is
+        flipped for short trades, where SL is above entry and TP is below.
+        Falls back to the closer level when both are on the same side of the open.
         """
         is_bullish = candle_close > candle_open
 
-        if is_bullish:
-            # Bullish candle: price went down first (to low), then up (to high)
-            # Stop loss (below entry) would be hit before take profit (above entry)
+        if trade.side == TradeSide.LONG:
             if trade.stop_loss < candle_open and trade.take_profit > candle_open:
-                return True, trade.stop_loss, "Stop Loss"
-            # If both on same side, hit the closer one first
-            elif abs(candle_open - trade.stop_loss) < abs(candle_open - trade.take_profit):
-                return True, trade.stop_loss, "Stop Loss"
-            else:
-                return True, trade.take_profit, "Take Profit"
-        else:
-            # Bearish candle: price went up first (to high), then down (to low)
-            # Take profit (above entry) would be hit before stop loss (below entry)
-            if trade.take_profit > candle_open and trade.stop_loss < candle_open:
-                return True, trade.take_profit, "Take Profit"
-            # If both on same side, hit the closer one first
-            elif abs(candle_open - trade.take_profit) < abs(candle_open - trade.stop_loss):
-                return True, trade.take_profit, "Take Profit"
-            else:
-                return True, trade.stop_loss, "Stop Loss"
+                return (
+                    (True, trade.stop_loss, "Stop Loss")
+                    if is_bullish
+                    else (True, trade.take_profit, "Take Profit")
+                )
+        else:  # TradeSide.SHORT
+            if trade.stop_loss > candle_open and trade.take_profit < candle_open:
+                return (
+                    (True, trade.take_profit, "Take Profit")
+                    if is_bullish
+                    else (True, trade.stop_loss, "Stop Loss")
+                )
+
+        # Fallback: both levels on same side of open — hit the closer one first
+        if abs(candle_open - trade.stop_loss) < abs(candle_open - trade.take_profit):
+            return True, trade.stop_loss, "Stop Loss"
+        return True, trade.take_profit, "Take Profit"
 
     def run(self, mode: str) -> None:
         self.mode = mode
@@ -428,13 +435,20 @@ class Base:
 
         self._finalize_backtest(data, end_index)
 
+    def _close_open_position_at(self, row: pd.Series, reason: str) -> None:
+        """Close whichever open position exists (multi or single) at market close of `row`."""
+        if self.allow_multiple_positions and self.active_trades:
+            for trade_id in list(self.active_trades.keys()):
+                self._close_active_trade(trade_id, row, reason)
+        elif self._current_single_trade:
+            self._close_trade_and_record(self._current_single_trade, row, reason)
+            self._current_single_trade = None
+            self.position = False
+
     def _finalize_backtest(self, data: pd.DataFrame, end_index: int | None = None) -> None:
         """Close remaining trades and generate reports"""
         final_index = (end_index if end_index is not None else len(data)) - 1
-        if self.allow_multiple_positions and self.active_trades:
-            final_row = data.iloc[final_index]
-            for trade_id in list(self.active_trades.keys()):
-                self._close_active_trade(trade_id, final_row, "End of backtest")
+        self._close_open_position_at(data.iloc[final_index], "End of backtest")
 
         if len(self.trades) > 0:
             self.resume_backtest(self.trades)
@@ -529,10 +543,7 @@ class Base:
 
     def _close_remaining_trades(self, data: pd.DataFrame, test_end: int) -> None:
         """Close any remaining active trades at end of window"""
-        if self.allow_multiple_positions and self.active_trades:
-            final_row = data.iloc[test_end - 1]
-            for trade_id in list(self.active_trades.keys()):
-                self._close_active_trade(trade_id, final_row, "End of window")
+        self._close_open_position_at(data.iloc[test_end - 1], "End of window")
 
     def _create_window_result(
         self,
@@ -758,6 +769,7 @@ class Base:
             entry_price=entry_price,
             units=units,
             position_size=position_size,
+            side=self.trade_side,
         )
         self.trades[trade_id] = self._current_single_trade
 
@@ -817,6 +829,7 @@ class Base:
             entry_price=entry_price,
             units=units,
             position_size=position_size,
+            side=self.trade_side,
         )
         self.trades[trade_id] = trade
         return trade
@@ -881,12 +894,12 @@ class Base:
         """Calculate max drawdown and max balance from trade history"""
         pnl_values = [trade.pnl for trade in trade_list if trade.pnl is not None]
         if pnl_values:
-            pnl_series = pd.Series(pnl_values)
-            cumulative_pnl = pnl_series.cumsum()
-            self.max_drawdown = (cumulative_pnl.cummax() - cumulative_pnl).max()
-
-            cumulative_balance = self.initial_balance + cumulative_pnl
-            self.max_balance_seen = cumulative_balance.max()
+            equity = self.initial_balance + pd.Series(pnl_values).cumsum()
+            # clip ensures running peak never drops below initial_balance,
+            # so the first losing trade is counted as a drawdown
+            running_peak = equity.cummax().clip(lower=self.initial_balance)
+            self.max_drawdown = (running_peak - equity).max()
+            self.max_balance_seen = equity.max()
         else:
             self.max_drawdown = 0
             self.max_balance_seen = self.initial_balance
@@ -1010,6 +1023,7 @@ class Base:
             units=units,
             position_size=position_value,
             stop_loss=stop_loss,
+            side=self.trade_side,
         )
 
         if units <= 0:
