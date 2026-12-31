@@ -63,10 +63,11 @@ class VWAPStrategy(Base):
         # get data
         df_1h = data["1h"]
 
-        # VWAP calculation
+        # VWAP calculation — reset each UTC day
+        day = df_1h.index.normalize()
         df_1h["pv"] = df_1h["close"] * df_1h["volume"]
-        df_1h["cumulative_pv"] = df_1h["pv"].cumsum()
-        df_1h["cumulative_volume"] = df_1h["volume"].cumsum()
+        df_1h["cumulative_pv"] = df_1h.groupby(day)["pv"].cumsum()
+        df_1h["cumulative_volume"] = df_1h.groupby(day)["volume"].cumsum()
         df_1h["vwap"] = df_1h["cumulative_pv"] / df_1h["cumulative_volume"]
 
         # Standard deviation and VWAP bands
@@ -77,7 +78,6 @@ class VWAPStrategy(Base):
         df_1h["vwap_lower_2SD"] = df_1h["vwap"] - self.band_lower_multiplier * df_1h["std"]
 
         # Yesterday's VWAP (used as fixed S/R level).
-        day = df_1h.index.normalize()
         daily_last_vwap = df_1h.groupby(day)["vwap"].last()
         df_1h["vwap_yesterday"] = day.map(daily_last_vwap.shift(1))
 

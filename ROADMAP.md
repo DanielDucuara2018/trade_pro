@@ -71,6 +71,8 @@ direct reference to the shared MongoDB-sourced buffer.
 | P0-5 | `mas_strategy.py:101` | `compute_indicators` mutates the passed DataFrame | Scan loop passes `df.copy()` per strategy per cycle |
 | P0-6 | `docker-compose.yml`, `Dockerfile`, `trade_pro.ini` | Mongo port 27017 exposed publicly, no auth; mongo-express `admin/admin`; container runs as root; entrypoint has no subcommand (exits immediately); Postgres credentials plaintext in ini (vestigial — `Database` dataclass is never registered or read) | Add Mongo auth; remove exposed ports; remove mongo-express; add non-root user; fix entrypoint; delete `[database]` section from ini |
 | P0-7 | `pyproject.toml` | `ruff`, `pytest`, `pre-commit` in runtime `dependencies` | Move to `[project.optional-dependencies] dev` |
+| P0-8 | `stochastic_strategy.py:122–128` | OR condition allows RSI-only entry without stochastic cross, contradicting the documented AND requirement | Won't fix — OR behavior is intentional; update docstring to match |
+| P0-9 | `vwap_strategy.py:68–70` | VWAP cumulated over entire dataset history — after ~100 candles it barely moves, not an intraday VWAP | Group cumsum by UTC day (`groupby(day).cumsum()`) |
 
 **Done when:** `collect` and `scan` are the only live processes; both backtests and
 the live scanner read candles from MongoDB; a missing heartbeat is noticed within
